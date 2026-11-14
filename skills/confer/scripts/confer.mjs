@@ -325,7 +325,7 @@ async function runOrThrow(provider, cmd, args, { timeoutMs = TIMEOUT_MS, cwd } =
 
 // omp's antigravity-acp provider writes Antigravity's own skill into skills/system/ of its
 // working directory a few seconds into every session, whatever tools it is given, and no setting
-// stops it (Wang-Cankun/ecan#942). In a Git checkout the peer runs in a detached scratch worktree
+// stops it. In a Git checkout the peer runs in a detached scratch worktree
 // of HEAD, so the caller's checkout is never dirty while a round runs; uncommitted changes would
 // be invisible there, so they refuse the round. Outside Git the folder is removed afterwards.
 const WRITES_CWD_SKILLS = (provider, model) => provider === "omp" && model.startsWith("antigravity-acp/");

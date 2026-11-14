@@ -54,7 +54,7 @@ Caveats (each verified against the real CLI, not assumed):
   both and `reply` reuses them, whatever the environment says later.
   On an `antigravity-acp` model, Antigravity writes its own skill into `skills/system/` of the
   working directory a few seconds into every round, whatever the tool list, and no setting stops
-  it (Wang-Cankun/ecan#942). In a Git checkout confer runs that round in a detached scratch
+  it. In a Git checkout confer runs that round in a detached scratch
   worktree of HEAD, in the same subfolder, and removes it afterwards, so the caller's checkout is
   never dirty mid-round; uncommitted changes refuse the round, since the peer would not see them.
   Outside Git the round runs in place and the `skills/system/` it left is removed. agy runs the

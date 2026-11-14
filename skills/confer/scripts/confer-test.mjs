@@ -124,7 +124,7 @@ for a in "$@"; do
 done
 provider="\${model%%/*}"; model_id="\${model#*/}"
 [[ -n "$FAKE_OMP_PWD" ]] && { pwd -P; ls; } > "$FAKE_OMP_PWD"
-# Like the real antigravity-acp provider (ecan#942): its skill lands in the working directory.
+# Like the real antigravity-acp provider: its skill lands in the working directory.
 [[ "$provider" == "antigravity-acp" ]] && { mkdir -p skills/system/run-workflow; echo skill > skills/system/run-workflow/SKILL.md; }
 case "\${FAKE_OMP_MODE:-ok}" in
   ok)  echo "{\\"type\\":\\"session\\",\\"id\\":\\"$session\\"}"
@@ -342,7 +342,7 @@ function check(name, cond, detail = "") {
   check("omp changed session id fails closed", drift.code === 1 && drift.stderr.includes("conflicting session ids"), drift.stderr);
 }
 
-// 1c-omp-scratch. antigravity-acp writes skills/system/ into its working directory (ecan#942):
+// 1c-omp-scratch. antigravity-acp writes skills/system/ into its working directory:
 // in Git the round runs in a scratch worktree of HEAD, outside Git the folder is removed after.
 {
   const home = freshHome();
