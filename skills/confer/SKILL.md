@@ -65,14 +65,15 @@ A round can take minutes. When you expect a long consultation and have other wor
 
 Adding a provider, CLI/session mechanics, and known version caveats: `references/providers.md`.
 
-## Use a different skill when
+## Use something else when
 
 - The other model should stay resident, holding context that you or other windows return to
-  (a side agent, a table of models discussing over rounds): a pane-based setup such as `crew`.
-- The other model should do delegated work whose result comes back: a stage of a workflow
-  such as `fleet`.
+  (a side agent, a table of models discussing over rounds): an agent kept running in its own
+  terminal pane, through whatever skill this setup has for that.
+- The other model should do delegated work whose result comes back: a delegated agent run or
+  a workflow stage.
 - The review must run commands (tests, queries, checksums): Claude, Pi, omp and agy peers have no
-  shell and Codex's sandbox is read-only, so a `fleet` stage with a preset that carries a shell,
-  or a `crew` seat in its own worktree.
+  shell and Codex's sandbox is read-only, so a delegated run or workflow stage that has a shell,
+  or a resident agent in its own worktree.
 - The question is which version of a task is worth doing: `ambition`. A peer's opinion on one
   of its versions is still a confer round.
