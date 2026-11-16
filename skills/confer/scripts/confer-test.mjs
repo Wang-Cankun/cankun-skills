@@ -307,31 +307,31 @@ function check(name, cond, detail = "") {
   }
 }
 
-// 1c-omp. Gemini 4 Carbon through omp: read tools only, the id omp reports, resumed by --resume.
+// 1c-omp. GPT-6.1 Sol through omp: read tools only, the id omp reports, resumed by --resume.
 {
   const home = freshHome();
   const calls = path.join(home, "omp-calls");
   const r1 = await confer(["open", "omp", "-t", "argon", "q"], { home, env: { FAKE_OMP_CALLS: calls } });
   check("omp open exits 0 with the last assistant text", r1.code === 0 && r1.stdout.includes("omp-fake-reply") && !r1.stdout.includes("reading"), r1.stderr);
   check("omp stores the session id omp reports", reg(home).argon?.session === "omp-session-1");
-  check("omp provenance in ← header", tx(home, "argon").includes("· antigravity-acp/gemini-4-carbon/high · 3.5k→78tok"), tx(home, "argon"));
+  check("omp provenance in ← header", tx(home, "argon").includes("· openai-codex/gpt-6.1-sol/xhigh · 3.5k→78tok"), tx(home, "argon"));
   const openArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1).replaceAll("\\,", ",");
-  check("omp opens with read tools on Gemini 4 Carbon, high", openArgs.includes("--tools read,grep,glob") && openArgs.includes("--no-context-files") && openArgs.includes("--model antigravity-acp/gemini-4-carbon --thinking high") && !openArgs.includes("--resume"), openArgs);
+  check("omp opens with read tools on GPT-6.1 Sol, xhigh", openArgs.includes("--tools read,grep,glob") && openArgs.includes("--no-context-files") && openArgs.includes("--model openai-codex/gpt-6.1-sol --thinking xhigh") && !openArgs.includes("--resume"), openArgs);
   const plugins = path.join(home, "plugins.json");
   fs.writeFileSync(plugins, JSON.stringify({ plugins: { "omp-antigravity-acp-provider@s": [{ installPath: "/old" }, { installPath: "/acp" }], "other@x": [{ installPath: "/other" }] } }));
-  await confer(["open", "omp", "-t", "acp", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_PLUGINS: plugins } });
+  await confer(["open", "omp", "-t", "acp", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_PLUGINS: plugins, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   const acpArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
   check("omp loads the plugin that adds the antigravity-acp provider", acpArgs.includes("-e /acp") && !acpArgs.includes("/old") && !acpArgs.includes("/other"), acpArgs);
   check("omp loads no plugin for a built-in provider", !openArgs.includes(" -e "), openArgs);
   const r2 = await confer(["reply", "argon", "again"], { home, env: { FAKE_OMP_CALLS: calls } });
   const replyArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
   check("omp reply resumes the session", r2.code === 0 && replyArgs.includes("--resume omp-session-1") && reg(home).argon?.rounds === 2, `${r2.stderr} ${replyArgs}`);
-  const own = await confer(["open", "omp", "-t", "sol", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_ARGS: "--model openai-codex/gpt-6.1-sol --thinking xhigh" } });
+  const own = await confer(["open", "omp", "-t", "sol", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_ARGS: "--model openai-codex/gpt-6-luna --thinking high" } });
   const ownArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("CONFER_OMP_ARGS picks the model and thinking once", own.code === 0 && ownArgs.split("--model").length === 2 && ownArgs.split("--thinking").length === 2 && tx(home, "sol").includes("· openai-codex/gpt-6.1-sol/xhigh ·"), ownArgs);
+  check("CONFER_OMP_ARGS picks the model and thinking once", own.code === 0 && ownArgs.split("--model").length === 2 && ownArgs.split("--thinking").length === 2 && tx(home, "sol").includes("· openai-codex/gpt-6-luna/high ·"), ownArgs);
   const kept = await confer(["reply", "sol", "again"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_ARGS: "--thinking low" } });
   const keptArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("omp reply stays on the thread's model and thinking", kept.code === 0 && keptArgs.includes("--model openai-codex/gpt-6.1-sol --thinking xhigh") && keptArgs.split("--thinking").length === 2, keptArgs);
+  check("omp reply stays on the thread's model and thinking", kept.code === 0 && keptArgs.includes("--model openai-codex/gpt-6-luna --thinking high") && keptArgs.split("--thinking").length === 2, keptArgs);
 
   for (const [mode, expected] of [["nosession", "no session event"], ["failed", "stopReason error: quota"]]) {
     const h = freshHome();
@@ -353,7 +353,7 @@ function check(name, cond, detail = "") {
   gitIn(repo, "init", "-q"); gitIn(repo, "add", "."); gitIn(repo, "commit", "-qm", "init");
   const pwdFile = path.join(home, "omp-pwd");
   const sub = path.join(repo, "sub");
-  const r = await confer(["open", "omp", "-t", "scratch", "q"], { home, cwd: sub, env: { FAKE_OMP_PWD: pwdFile } });
+  const r = await confer(["open", "omp", "-t", "scratch", "q"], { home, cwd: sub, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   const [peerDir, ...listing] = fs.readFileSync(pwdFile, "utf8").trim().split("\n");
   check("antigravity omp in Git runs in a scratch checkout of HEAD, in the same subfolder", r.code === 0 && peerDir !== fs.realpathSync(sub) && peerDir.endsWith("/sub") && listing.includes("code.txt"), `${r.stderr} ${peerDir} ${listing}`);
   check("the caller's checkout stays clean", gitIn(repo, "status", "--porcelain").stdout === "", gitIn(repo, "status", "--porcelain").stdout);
@@ -361,21 +361,21 @@ function check(name, cond, detail = "") {
   const again = await confer(["reply", "scratch", "q"], { home, cwd: sub, env: { FAKE_OMP_PWD: pwdFile } });
   check("a reply runs in a scratch checkout too", again.code === 0 && gitIn(repo, "status", "--porcelain").stdout === "", again.stderr);
 
-  const failing = await confer(["open", "omp", "-t", "scratchfail", "q"], { home, cwd: repo, env: { FAKE_OMP_MODE: "failed" } });
+  const failing = await confer(["open", "omp", "-t", "scratchfail", "q"], { home, cwd: repo, env: { FAKE_OMP_MODE: "failed", CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   check("a failed round still removes the scratch worktree", failing.code === 1 && gitIn(repo, "worktree", "list").stdout.trim().split("\n").length === 1 && gitIn(repo, "status", "--porcelain").stdout === "", gitIn(repo, "worktree", "list").stdout);
 
   fs.writeFileSync(path.join(sub, "code.txt"), "edited");
   const calls = path.join(home, "omp-dirty-calls");
-  const dirty = await confer(["open", "omp", "-t", "dirty", "q"], { home, cwd: repo, env: { FAKE_OMP_CALLS: calls } });
+  const dirty = await confer(["open", "omp", "-t", "dirty", "q"], { home, cwd: repo, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   check("uncommitted changes refuse the round before omp runs, naming them", dirty.code === 1 && dirty.stderr.includes("sub/code.txt") && dirty.stderr.includes("agy") && !fs.existsSync(calls), dirty.stderr);
   const sol = await confer(["open", "omp", "-t", "inplace", "q"], { home, cwd: repo, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model openai-codex/gpt-6.1-sol" } });
   check("another omp model runs in place, uncommitted changes and all", sol.code === 0 && fs.readFileSync(pwdFile, "utf8").split("\n")[0] === fs.realpathSync(repo), sol.stderr);
 
   const plain = fs.mkdtempSync(path.join(ROOT, "plain-"));
-  const out = await confer(["open", "omp", "-t", "plain", "q"], { home, cwd: plain, env: { FAKE_OMP_PWD: pwdFile } });
+  const out = await confer(["open", "omp", "-t", "plain", "q"], { home, cwd: plain, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   check("outside Git it runs in place and removes the skills folder it left", out.code === 0 && fs.readFileSync(pwdFile, "utf8").split("\n")[0] === fs.realpathSync(plain) && !fs.existsSync(path.join(plain, "skills")), out.stderr);
   fs.mkdirSync(path.join(plain, "skills", "system", "mine"), { recursive: true });
-  await confer(["open", "omp", "-t", "plain2", "q"], { home, cwd: plain });
+  await confer(["open", "omp", "-t", "plain2", "q"], { home, cwd: plain, env: { CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
   check("outside Git a skills/system/ that was there before is kept", fs.existsSync(path.join(plain, "skills", "system", "mine")));
 }
 
