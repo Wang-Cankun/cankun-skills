@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const CONFER_HOME = process.env.CONFER_HOME || path.join(os.homedir(), ".confer");
 const REG = path.join(CONFER_HOME, "threads.json");
@@ -16,15 +16,7 @@ const CONFIG = path.join(CONFER_HOME, "config.json");
 const TDIR = path.join(CONFER_HOME, "threads");
 const LOCKDIR = path.join(CONFER_HOME, "locks");
 const DEFAULT_TIMEOUT_SECONDS = 20 * 60;
-const DEFAULT_ORACLE_TIMEOUT_SECONDS = 65 * 60;
 const TIMEOUT_MS = (parseInt(process.env.CONFER_TIMEOUT, 10) || DEFAULT_TIMEOUT_SECONDS) * 1000;
-const ORACLE_TIMEOUT_MS =
-  (parseInt(process.env.CONFER_ORACLE_TIMEOUT, 10) || DEFAULT_ORACLE_TIMEOUT_SECONDS) * 1000;
-const ORACLE_MIN_VERSION = "0.21.4";
-const ORACLE_PROFILE_ROOT =
-  process.env.CONFER_ORACLE_PROFILE_ROOT || path.join(os.homedir(), ".oracle", "browser-profile");
-const ORACLE_MODEL = "gpt-6-pro";
-const ORACLE_MODEL_LABEL = "gpt-6/pro";
 const PI_SESSION_DIR = path.join(CONFER_HOME, "pi-sessions");
 const PI_READ_TOOLS = "read,grep,find,ls";
 const CLAUDE_DENIED_TOOLS = "Edit,Write,NotebookEdit,Bash";
@@ -34,7 +26,7 @@ const OMP_SESSION_DIR = path.join(CONFER_HOME, "omp-sessions");
 const OMP_READ_TOOLS = "read,grep,glob";
 const OMP_MODEL = "openai-codex/gpt-6.1-sol";
 const OMP_THINKING = "xhigh";
-// --no-extensions also drops installed plugins, so a provider a plugin adds (antigravity-acp) is
+// --no-extensions also drops installed plugins, so a provider a plugin adds is
 // "not found" unless the plugin whose name carries the provider is loaded with -e.
 const OMP_PLUGINS = process.env.CONFER_OMP_PLUGINS || path.join(os.homedir(), ".omp", "plugins", "installed_plugins.json");
 function ompProviderPlugins(model) {
@@ -125,85 +117,6 @@ function validName(name) {
 
 function splitArgs(v) { return (v || "").split(/\s+/).filter(Boolean); }
 
-// confer drives Oracle's persistent signed-in profile; --copy-profile makes Oracle refuse that
-// profile and exit 1. Long-lived shells and multiplexers can keep exporting it after a dotfile
-// removes it, so it is dropped here rather than trusted to the environment.
-function oracleExtraArgs() {
-  const raw = splitArgs(process.env.CONFER_ORACLE_ARGS);
-  const kept = [];
-  let dropped = false;
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "--copy-profile") { dropped = true; i++; continue; }
-    if (raw[i].startsWith("--copy-profile=")) { dropped = true; continue; }
-    kept.push(raw[i]);
-  }
-  if (dropped)
-    console.error("confer: ignoring --copy-profile in CONFER_ORACLE_ARGS (it conflicts with the signed-in Oracle profile); unset it in this shell");
-  return kept;
-}
-
-function parseVersion(text) {
-  const m = text.match(/\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\b/);
-  return m ? { raw: m[0], parts: m.slice(1, 4).map(Number), prerelease: m[4] ?? null } : null;
-}
-
-function versionAtLeast(actual, minimum) {
-  const a = parseVersion(actual), b = parseVersion(minimum);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
-    if (a.parts[i] !== b.parts[i]) return a.parts[i] > b.parts[i];
-  }
-  if (a.prerelease && !b.prerelease) return false;
-  return true;
-}
-
-async function requireOracleVersion() {
-  const r = await runOrThrow("oracle", "oracle", ["--version"], { timeoutMs: 15000 });
-  const version = parseVersion(`${r.stdout}\n${r.stderr}`);
-  if (!version)
-    throw new ProviderError("oracle", `unparseable --version output (need >= ${ORACLE_MIN_VERSION})`);
-  if (!versionAtLeast(version.raw, ORACLE_MIN_VERSION))
-    throw new ProviderError("oracle", `version ${version.raw} is too old (need >= ${ORACLE_MIN_VERSION})`);
-  return version.raw;
-}
-
-// Oracle launches its persistent Chrome without --profile-directory, so Chrome opens the
-// profile it last used: switching profiles by hand in that window silently changes the
-// ChatGPT account of every later consultation. Local State is only safe to edit while
-// that Chrome is not running (it rewrites the file on exit).
-function pidAlive(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (e) { return e.code === "EPERM"; }
-}
-
-function oracleChromeRunning() {
-  let target;
-  try { target = fs.readlinkSync(path.join(ORACLE_PROFILE_ROOT, "SingletonLock")); }
-  catch { return false; }
-  const pid = parseInt(target.slice(target.lastIndexOf("-") + 1), 10);
-  return Number.isInteger(pid) && pidAlive(pid);
-}
-
-function pinOracleProfile() {
-  const want = readConfig().oracleProfile;
-  if (!want) return;
-  const file = path.join(ORACLE_PROFILE_ROOT, "Local State");
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, "utf8")); }
-  catch (e) { throw new ProviderError("oracle", `cannot read ${file}: ${e.message}`); }
-  const profiles = state?.profile?.info_cache ?? {};
-  if (!Object.hasOwn(profiles, want))
-    throw new ProviderError("oracle", `oracle-profile '${want}' is not a profile in ${ORACLE_PROFILE_ROOT} (have: ${Object.keys(profiles).join(", ") || "none"})`);
-  if (state.profile.last_used === want) return;
-  if (oracleChromeRunning())
-    throw new ProviderError("oracle", `Oracle's Chrome is open on profile '${state.profile.last_used}'; quit it so confer can switch to '${want}'`);
-  state.profile.last_used = want;
-  state.profile.last_active_profiles = [want];
-  const tmp = `${file}.confer-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(state));
-  fs.renameSync(tmp, file);
-}
-
 // ---- locks -----------------------------------------------------------------
 // O_EXCL lock files containing {pid, nonce, ts}. Stale (owner pid dead) locks
 // are stolen once. Thread locks fail fast on contention; the registry lock
@@ -281,11 +194,11 @@ const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 // stdin ignored (prompts travel via argv); on timeout SIGTERM the group,
 // grace 2s, then SIGKILL; settle exactly once.
 
-function run(cmd, args, { timeoutMs = TIMEOUT_MS, cwd } = {}) {
+function run(cmd, args, { timeoutMs = TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(cmd, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(cmd, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) { return reject(e); }
     let settled = false, timedOut = false;
     const out = [], err = [];
@@ -308,10 +221,10 @@ function run(cmd, args, { timeoutMs = TIMEOUT_MS, cwd } = {}) {
   });
 }
 
-async function runOrThrow(provider, cmd, args, { timeoutMs = TIMEOUT_MS, cwd } = {}) {
+async function runOrThrow(provider, cmd, args, { timeoutMs = TIMEOUT_MS } = {}) {
   let r;
   try {
-    r = await run(cmd, args, { timeoutMs, cwd });
+    r = await run(cmd, args, { timeoutMs });
   } catch (e) {
     if (e.code === "ENOENT") throw new ProviderError(provider, `'${cmd}' CLI not found (run: confer.mjs doctor)`);
     throw new ProviderError(provider, e.message);
@@ -321,49 +234,6 @@ async function runOrThrow(provider, cmd, args, { timeoutMs = TIMEOUT_MS, cwd } =
   if (r.code !== 0)
     throw new ProviderError(provider, `exited ${r.code}`, { exitCode: r.code, stderr: (r.stderr.trim() || r.stdout.trim()) });
   return r;
-}
-
-// omp's antigravity-acp provider writes Antigravity's own skill into skills/system/ of its
-// working directory a few seconds into every session, whatever tools it is given, and no setting
-// stops it. In a Git checkout the peer runs in a detached scratch worktree
-// of HEAD, so the caller's checkout is never dirty while a round runs; uncommitted changes would
-// be invisible there, so they refuse the round. Outside Git the folder is removed afterwards.
-const WRITES_CWD_SKILLS = (provider, model) => provider === "omp" && model.startsWith("antigravity-acp/");
-
-function git(cwd, args) {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trimEnd() : null;
-}
-
-async function inPeerDir(provider, model, run) {
-  if (!WRITES_CWD_SKILLS(provider, model)) return run(undefined);
-  const cwd = process.cwd();
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (top === null) {
-    const skills = path.join(cwd, "skills"), system = path.join(skills, "system");
-    const had = { skills: fs.existsSync(skills), system: fs.existsSync(system) };
-    try { return await run(cwd); }
-    finally {
-      if (!had.system) fs.rmSync(system, { recursive: true, force: true });
-      if (!had.skills) try { fs.rmdirSync(skills); } catch {}
-    }
-  }
-  const changed = git(top, ["status", "--porcelain"]);
-  if (changed) {
-    const files = changed.split("\n").slice(0, 5).map((l) => l.slice(3)).join(", ");
-    throw new ProviderError(provider, `${model} writes skills/system/ into its working directory, so confer runs it in a scratch worktree of HEAD, where these uncommitted changes are missing: ${files}. Commit them, or reach Gemini through agy, which runs in place.`);
-  }
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "confer-peer-"));
-  if (git(top, ["worktree", "add", "--detach", "--quiet", scratch, "HEAD"]) === null) {
-    fs.rmSync(scratch, { recursive: true, force: true });
-    throw new ProviderError(provider, `could not add a scratch worktree of ${top} at HEAD`);
-  }
-  try { return await run(path.join(scratch, path.relative(top, cwd))); }
-  finally {
-    git(top, ["worktree", "remove", "--force", scratch]);
-    fs.rmSync(scratch, { recursive: true, force: true });
-    git(top, ["worktree", "prune"]);
-  }
 }
 
 // ---- provider adapters -----------------------------------------------------
@@ -529,7 +399,7 @@ const providers = {
         ...extra,
         "--", prompt,
       ];
-      const r = await inPeerDir("omp", flag("--model", OMP_MODEL), (cwd) => runOrThrow("omp", "omp", args, { cwd }));
+      const r = await runOrThrow("omp", "omp", args);
       let reportedSession = null, message = null, usage = null;
       for (const line of r.stdout.split("\n")) {
         if (!line.trim()) continue;
@@ -608,58 +478,6 @@ const providers = {
       return { reply, session: newSession, meta: { model: label, parts } };
     },
   },
-  oracle: {
-    defaultFanout: false,
-    minVersion: ORACLE_MIN_VERSION,
-    async ask(prompt, session, modelOverride) {
-      // Oracle followups keep the conversation's selected model; preserve its provenance.
-      const modelLabel = modelOverride ?? ORACLE_MODEL_LABEL;
-      const selectedModel = modelLabel === ORACLE_MODEL_LABEL ? ORACLE_MODEL : modelLabel.replace(/\/pro$/, "");
-      await requireOracleVersion();
-      pinOracleProfile();
-      const replyFile = path.join(os.tmpdir(), `confer-oracle-${process.pid}-${crypto.randomBytes(4).toString("hex")}.txt`);
-      const args = [
-        ...oracleExtraArgs(),
-        "--engine", "browser",
-        "--model", selectedModel,
-        "--browser-thinking-time", "pro",
-        "--browser-timeout", "60m",
-        "--wait",
-        "--no-notify",
-        "--browser-archive", "never",
-        ...(session ? ["--followup", session] : []),
-        "--write-output", replyFile,
-        "--prompt", prompt,
-      ];
-      const started = Date.now();
-      try {
-        const r = await runOrThrow("oracle", "oracle", args, { timeoutMs: ORACLE_TIMEOUT_MS });
-        let newSession = null;
-        for (const line of r.stdout.split("\n")) {
-          const m = line.match(/^(?:Session:\s+|Reattach via:\s+oracle session\s+)(\S+)\s*$/);
-          if (!m) continue;
-          if (newSession && newSession !== m[1])
-            throw new ProviderError("oracle", `conflicting session ids: ${newSession} vs ${m[1]}`);
-          newSession = m[1];
-        }
-        if (!newSession)
-          throw new ProviderError("oracle", "no Session: <id> or Reattach via: oracle session <id> line in output (protocol error)");
-        let reply;
-        try { reply = fs.readFileSync(replyFile, "utf8"); }
-        catch { throw new ProviderError("oracle", "no --write-output file written (protocol error)"); }
-        if (!reply.trim())
-          throw new ProviderError("oracle", "empty --write-output file (protocol error)");
-        const duration = `${Math.round((Date.now() - started) / 1000)}s`;
-        return {
-          reply,
-          session: newSession,
-          meta: { model: modelLabel, parts: [modelLabel, duration] },
-        };
-      } finally {
-        try { fs.unlinkSync(replyFile); } catch {}
-      }
-    },
-  },
 };
 const PROVIDERS = Object.keys(providers);
 const DEFAULT_FANOUT_PROVIDERS = PROVIDERS.filter((p) => providers[p].defaultFanout !== false);
@@ -726,21 +544,18 @@ async function cmdAsk(args) {
 
 async function cmdConfig(args) {
   if (!args.length) {
-    const oracleProfile = readConfig().oracleProfile ?? null;
-    console.log(JSON.stringify({ provider: defaultProvider(), piModel: piModel(), oracleProfile }, null, 2));
+    console.log(JSON.stringify({ provider: defaultProvider(), piModel: piModel() }, null, 2));
     return;
   }
   const [key, value] = args;
-  const fields = { provider: "provider", "pi-model": "piModel", "oracle-profile": "oracleProfile" };
-  if (args.length > 2 || !Object.hasOwn(fields, key)) die("usage: confer.mjs config [provider|pi-model|oracle-profile [value]]");
+  const fields = { provider: "provider", "pi-model": "piModel" };
+  if (args.length > 2 || !Object.hasOwn(fields, key)) die("usage: confer.mjs config [provider|pi-model [value]]");
   if (value === undefined) {
-    console.log(key === "provider" ? defaultProvider() : key === "pi-model" ? piModel() ?? "(Pi's default)" : readConfig().oracleProfile ?? "");
+    console.log(key === "provider" ? defaultProvider() : piModel() ?? "(Pi's default)");
     return;
   }
   const resolved = key === "pi-model" ? resolvePiModel(value) : value;
   if (key === "provider" && !PROVIDERS.includes(resolved)) die(`unknown provider '${resolved}'`);
-  if (key === "oracle-profile" && (!resolved.trim() || /[\\/]/.test(resolved)))
-    die("oracle-profile needs a Chrome profile directory name such as Default or 'Profile 1'");
   initHome();
   // Share the short transaction lock; concurrent preference writes preserve both keys.
   await withRegistry(() => {
@@ -761,6 +576,7 @@ async function cmdReply(args) {
   try {
     const t = readReg()[name]; // fresh read under the lock
     if (!t) die(`no thread '${name}' (see: confer.mjs list)`);
+    if (!PROVIDERS.includes(t.provider)) die(`thread '${name}' uses unknown provider '${t.provider}' (have: ${PROVIDERS.join(" ")})`);
     if (!t.session) die(`thread '${name}' has no session id — not resumable`);
     console.log(await runRound(name, t.provider, prompt, t.session, t.rounds + 1, resumeModel(t)));
   } finally { release(); }
@@ -768,7 +584,7 @@ async function cmdReply(args) {
 
 function resumeModel(thread) {
   if (thread.provider === "pi") return thread.piModel ?? thread.model;
-  if (["oracle", "omp", "agy"].includes(thread.provider)) return thread.model;
+  if (["omp", "agy"].includes(thread.provider)) return thread.model;
 }
 
 function dropFlags(args, names) {
@@ -781,9 +597,7 @@ function dropFlags(args, names) {
 }
 
 async function cmdAll(args) {
-  const withOracle = args[0] === "--with-oracle";
-  if (withOracle) args.shift();
-  const selected = withOracle ? [...DEFAULT_FANOUT_PROVIDERS, "oracle"] : DEFAULT_FANOUT_PROVIDERS;
+  const selected = DEFAULT_FANOUT_PROVIDERS;
   const prompt = readPrompt(args);
   const results = await Promise.allSettled(
     selected.map((p) => openThread(p, autoName(p), prompt)),
@@ -834,14 +648,7 @@ async function cmdDoctor(args) {
     }
     const output = `${r.stdout}\n${r.stderr}`.trim();
     const firstLine = output.split("\n").find((line) => line.trim())?.trim() ?? "(unknown version)";
-    const minimum = providers[c].minVersion;
-    const version = minimum ? parseVersion(output) : null;
-    if (minimum && (!version || !versionAtLeast(version.raw, minimum))) {
-      console.log(`OLD  ${c} ${version?.raw ?? firstLine} (need >= ${minimum})`);
-      ok = false;
-    } else {
-      console.log(`ok   ${c} ${firstLine}`);
-    }
+    console.log(`ok   ${c} ${firstLine}`);
   }
   initHome();
   console.log(`ok   state ${CONFER_HOME} (threads: ${Object.keys(readReg()).length})`);
@@ -878,15 +685,15 @@ async function cmdDoctor(args) {
 const HELP = `confer.mjs — consult a peer AI model, with resumable threads
   open <provider> [-t name] <prompt|->   start a thread (${PROVIDERS.join("|")}); '-' reads prompt from stdin
   ask [provider] [-t name] <prompt|->    default: Pi's default model; '--' ends options
-  config [provider|pi-model|oracle-profile [value]]  show/save defaults; pi-model is a full provider/model id
+  config [provider|pi-model [value]]     show/save defaults; pi-model is a full provider/model id
   reply <thread> <prompt|->              continue a thread (session resumed provider-side)
-  all [--with-oracle] <prompt|->         fan out to claude+codex; explicit flag adds Oracle
+  all <prompt|->                         fan out to claude+codex
   list | show <thread>                   registry / full transcript
   doctor [--live [provider]]             check CLIs; live defaults to claude+codex
-env: CONFER_TIMEOUT (s, default ${DEFAULT_TIMEOUT_SECONDS}) · CONFER_ORACLE_TIMEOUT (s, default ${DEFAULT_ORACLE_TIMEOUT_SECONDS})
-     CONFER_CLAUDE_ARGS / CONFER_CODEX_ARGS / CONFER_OMP_ARGS / CONFER_AGY_ARGS / CONFER_ORACLE_ARGS · CONFER_PROVIDER · CONFER_PI_MODEL · CONFER_HOME
-defaults: pi on Pi's default model; omp: ${OMP_MODEL}/${OMP_THINKING}; agy: ${AGY_MODEL}; oracle: ${ORACLE_MODEL}. Environment > saved config > built-in defaults.
-Peers other than Oracle run read-only in the caller's working directory and read the repository there.`;
+env: CONFER_TIMEOUT (s, default ${DEFAULT_TIMEOUT_SECONDS})
+     CONFER_CLAUDE_ARGS / CONFER_CODEX_ARGS / CONFER_OMP_ARGS / CONFER_AGY_ARGS · CONFER_PROVIDER · CONFER_PI_MODEL · CONFER_HOME
+defaults: pi on Pi's default model; omp: ${OMP_MODEL}/${OMP_THINKING}; agy: ${AGY_MODEL}. Environment > saved config > built-in defaults.
+Peers run read-only in the caller's working directory and read the repository there.`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {

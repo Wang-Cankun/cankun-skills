@@ -8,15 +8,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const MJS = path.join(import.meta.dir, "confer.mjs");
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "confer-test-"));
 const BIN = path.join(ROOT, "bin");
 fs.mkdirSync(BIN);
-// Outside Git, so a provider that writes into its working directory touches only this folder.
-const WORK = path.join(ROOT, "work");
-fs.mkdirSync(WORK);
 
 const FAKE_CLAUDE = `#!/bin/bash
 if [[ -n "$FAKE_CLAUDE_CALLS" ]]; then
@@ -43,41 +40,6 @@ case "\${FAKE_CODEX_MODE:-ok}" in
         echo '{"type":"turn.completed","usage":{"input_tokens":1234,"output_tokens":56}}'
         [[ -n "$reply" ]] && printf 'codex-fake-reply' > "$reply" ;;
   fail) echo 'boom' >&2; exit 1 ;;
-esac
-`;
-
-const FAKE_ORACLE = `#!/bin/bash
-if [[ -n "$FAKE_ORACLE_CALLS" ]]; then
-  printf '%q ' "$@" >> "$FAKE_ORACLE_CALLS"
-  printf '\\n' >> "$FAKE_ORACLE_CALLS"
-fi
-[[ "$1" == "--version" ]] && { echo "\${FAKE_ORACLE_VERSION:-0.21.4}"; exit 0; }
-reply=""; followup=""; prev=""
-for a in "$@"; do
-  [[ "$prev" == "--write-output" ]] && reply="$a"
-  [[ "$prev" == "--followup" ]] && followup="$a"
-  prev="$a"
-done
-case "\${FAKE_ORACLE_MODE:-ok}" in
-  ok)          if [[ -n "$followup" ]]; then
-                 echo 'Session: oracle-session-child'
-                 [[ -n "$reply" ]] && printf 'oracle-fake-followup' > "$reply"
-               else
-                 echo 'Session: oracle-session-root'
-                 [[ -n "$reply" ]] && printf 'oracle-fake-reply' > "$reply"
-               fi ;;
-  detached)    echo 'Reattach via: oracle session oracle-background-session'
-               [[ -n "$reply" ]] && printf 'oracle-background-reply' > "$reply" ;;
-  mixed)       echo 'Session: oracle-session-root'
-               echo 'Reattach via: oracle session another-session'
-               [[ -n "$reply" ]] && printf 'conflicting-reply' > "$reply" ;;
-  fail)        echo 'oracle boom' >&2; exit 1 ;;
-  nosession)   [[ -n "$reply" ]] && printf 'reply-without-session' > "$reply" ;;
-  nooutput)    echo 'Session: oracle-session-root' ;;
-  emptyoutput) echo 'Session: oracle-session-root'; [[ -n "$reply" ]] && : > "$reply" ;;
-  conflict)    echo 'Session: oracle-session-a'; echo 'Session: oracle-session-b'
-               [[ -n "$reply" ]] && printf 'conflicting-session-reply' > "$reply" ;;
-  hang)        sleep 600 ;;
 esac
 `;
 
@@ -116,16 +78,13 @@ if [[ -n "$FAKE_OMP_CALLS" ]]; then
   printf '\\n' >> "$FAKE_OMP_CALLS"
 fi
 [[ "$1" == "--version" ]] && { echo omp/18.14.1; exit 0; }
-session="omp-session-1"; model="antigravity-acp/gemini-4-carbon"; prev=""
+session="omp-session-1"; model="openai-codex/gpt-6.1-sol"; prev=""
 for a in "$@"; do
   [[ "$prev" == "--resume" ]] && session="$a"
   [[ "$prev" == "--model" ]] && model="$a"
   prev="$a"
 done
 provider="\${model%%/*}"; model_id="\${model#*/}"
-[[ -n "$FAKE_OMP_PWD" ]] && { pwd -P; ls; } > "$FAKE_OMP_PWD"
-# Like the real antigravity-acp provider: its skill lands in the working directory.
-[[ "$provider" == "antigravity-acp" ]] && { mkdir -p skills/system/run-workflow; echo skill > skills/system/run-workflow/SKILL.md; }
 case "\${FAKE_OMP_MODE:-ok}" in
   ok)  echo "{\\"type\\":\\"session\\",\\"id\\":\\"$session\\"}"
        echo "{\\"type\\":\\"message_end\\",\\"message\\":{\\"role\\":\\"assistant\\",\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"reading\\"}],\\"provider\\":\\"$provider\\",\\"model\\":\\"$model_id\\",\\"usage\\":{\\"input\\":1000,\\"output\\":10}}}"
@@ -160,7 +119,6 @@ fs.writeFileSync(path.join(BIN, "agy"), FAKE_AGY, { mode: 0o755 });
 fs.writeFileSync(path.join(BIN, "omp"), FAKE_OMP, { mode: 0o755 });
 fs.writeFileSync(path.join(BIN, "claude"), FAKE_CLAUDE, { mode: 0o755 });
 fs.writeFileSync(path.join(BIN, "codex"), FAKE_CODEX, { mode: 0o755 });
-fs.writeFileSync(path.join(BIN, "oracle"), FAKE_ORACLE, { mode: 0o755 });
 fs.writeFileSync(path.join(BIN, "pi"), FAKE_PI, { mode: 0o755 });
 
 let n = 0, failed = 0;
@@ -170,10 +128,9 @@ function freshHome() {
   return h;
 }
 
-function confer(args, { home, env = {}, timeoutMs = 20000, cwd = WORK } = {}) {
+function confer(args, { home, env = {}, timeoutMs = 20000 } = {}) {
   return new Promise((resolve) => {
     const child = spawn("bun", [MJS, ...args], {
-      cwd,
       // CODEX_HOME defaults to ROOT (no config.toml) so provenance stays hermetic
       env: { ...process.env, PATH: `${BIN}:${process.env.PATH}`, CONFER_HOME: home, CODEX_HOME: ROOT, CONFER_PROVIDER: "", CONFER_PI_MODEL: "", CONFER_OMP_PLUGINS: path.join(ROOT, "no-plugins.json"), ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -215,7 +172,6 @@ function check(name, cond, detail = "") {
   const home = freshHome();
   const r = await confer([], { home });
   check("default provider timeout is 20 minutes", r.code === 0 && r.stdout.includes("CONFER_TIMEOUT (s, default 1200)"), r.stdout);
-  check("default Oracle timeout is 65 minutes", r.code === 0 && r.stdout.includes("CONFER_ORACLE_TIMEOUT (s, default 3900)"), r.stdout);
 }
 
 // 1b. codex provenance: model/effort from CODEX_HOME config, tokens from turn.completed
@@ -230,49 +186,6 @@ function check(name, cond, detail = "") {
   check("codex provenance in registry", reg(home).cx?.model === "fake-sol/xhigh");
   const noCfg = await confer(["open", "codex", "-t", "cx2", "q"], { home });
   check("codex provenance degrades gracefully without config", noCfg.code === 0 && tx(home, "cx2").includes("· 1.2k→56tok"));
-}
-
-// 1c. Oracle is an explicit GPT Pro provider with child-session followups.
-{
-  const home = freshHome();
-  const calls = path.join(home, "oracle-calls");
-  const r1 = await confer(["open", "oracle", "-t", "pro", "q"], {
-    home, env: { FAKE_ORACLE_CALLS: calls },
-  });
-  check("oracle open exits 0", r1.code === 0 && r1.stdout.includes("oracle-fake-reply"), r1.stderr);
-  check("oracle open stores root session", reg(home).pro?.session === "oracle-session-root" && reg(home).pro?.model === "gpt-6/pro");
-  check("oracle provenance in ← header", tx(home, "pro").includes("· gpt-6/pro ·"), tx(home, "pro"));
-  const openArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("oracle pins browser GPT-6 Pro", [
-    "--engine browser",
-    "--model gpt-6-pro",
-    "--browser-thinking-time pro",
-    "--browser-timeout 60m",
-    "--wait",
-    "--no-notify",
-    "--browser-archive never",
-    "--write-output",
-  ].every((s) => openArgs.includes(s)), openArgs);
-
-  const r2 = await confer(["reply", "pro", "again"], {
-    home, env: { FAKE_ORACLE_CALLS: calls },
-  });
-  check("oracle followup exits 0", r2.code === 0 && r2.stdout.includes("oracle-fake-followup"), r2.stderr);
-  check("oracle followup refreshes child session", reg(home).pro?.session === "oracle-session-child" && reg(home).pro?.rounds === 2);
-  const followupArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("oracle followup passes parent session", followupArgs.includes("--followup oracle-session-root"), followupArgs);
-
-  const legacy = reg(home);
-  legacy.pro.model = "gpt-5.6/pro";
-  fs.writeFileSync(path.join(home, "threads.json"), JSON.stringify(legacy));
-  const oldReply = await confer(["reply", "pro", "legacy reply"], { home, env: { FAKE_ORACLE_CALLS: calls } });
-  const oldArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("existing Oracle thread keeps its model and truthful provenance", oldReply.code === 0 && reg(home).pro?.model === "gpt-5.6/pro" && oldArgs.includes("--model gpt-5.6 "), oldReply.stderr + oldArgs);
-
-  const background = await confer(["ask", "oracle", "-t", "background", "q"], { home, env: { FAKE_ORACLE_MODE: "detached" } });
-  check("Oracle background --wait output preserves session id", background.code === 0 && reg(home).background?.session === "oracle-background-session" && background.stdout.includes("oracle-background-reply"), background.stderr);
-  const mixed = await confer(["ask", "oracle", "-t", "mixed", "q"], { home, env: { FAKE_ORACLE_MODE: "mixed" } });
-  check("Oracle conflicting foreground/background ids fail closed", mixed.code === 1 && mixed.stderr.includes("conflicting session ids"), mixed.stderr);
 }
 
 // 1c-pi. Pi runs its own default model unless one is chosen, and resumes the same session on it.
@@ -318,10 +231,10 @@ function check(name, cond, detail = "") {
   const openArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1).replaceAll("\\,", ",");
   check("omp opens with read tools on GPT-6.1 Sol, xhigh", openArgs.includes("--tools read,grep,glob") && openArgs.includes("--no-context-files") && openArgs.includes("--model openai-codex/gpt-6.1-sol --thinking xhigh") && !openArgs.includes("--resume"), openArgs);
   const plugins = path.join(home, "plugins.json");
-  fs.writeFileSync(plugins, JSON.stringify({ plugins: { "omp-antigravity-acp-provider@s": [{ installPath: "/old" }, { installPath: "/acp" }], "other@x": [{ installPath: "/other" }] } }));
-  await confer(["open", "omp", "-t", "acp", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_PLUGINS: plugins, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  const acpArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("omp loads the plugin that adds the antigravity-acp provider", acpArgs.includes("-e /acp") && !acpArgs.includes("/old") && !acpArgs.includes("/other"), acpArgs);
+  fs.writeFileSync(plugins, JSON.stringify({ plugins: { "omp-acme-provider@s": [{ installPath: "/old" }, { installPath: "/acme" }], "other@x": [{ installPath: "/other" }] } }));
+  await confer(["open", "omp", "-t", "acme", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_PLUGINS: plugins, CONFER_OMP_ARGS: "--model acme/model-x" } });
+  const acmeArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
+  check("omp loads the plugin that adds a plugin provider", acmeArgs.includes("-e /acme") && !acmeArgs.includes("/old") && !acmeArgs.includes("/other"), acmeArgs);
   check("omp loads no plugin for a built-in provider", !openArgs.includes(" -e "), openArgs);
   const r2 = await confer(["reply", "argon", "again"], { home, env: { FAKE_OMP_CALLS: calls } });
   const replyArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
@@ -340,43 +253,6 @@ function check(name, cond, detail = "") {
   }
   const drift = await confer(["reply", "argon", "q"], { home, env: { FAKE_OMP_MODE: "drift" } });
   check("omp changed session id fails closed", drift.code === 1 && drift.stderr.includes("conflicting session ids"), drift.stderr);
-}
-
-// 1c-omp-scratch. antigravity-acp writes skills/system/ into its working directory:
-// in Git the round runs in a scratch worktree of HEAD, outside Git the folder is removed after.
-{
-  const home = freshHome();
-  const gitIn = (dir, ...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
-  const repo = fs.mkdtempSync(path.join(ROOT, "repo-"));
-  fs.mkdirSync(path.join(repo, "sub"));
-  fs.writeFileSync(path.join(repo, "sub", "code.txt"), "committed");
-  gitIn(repo, "init", "-q"); gitIn(repo, "add", "."); gitIn(repo, "commit", "-qm", "init");
-  const pwdFile = path.join(home, "omp-pwd");
-  const sub = path.join(repo, "sub");
-  const r = await confer(["open", "omp", "-t", "scratch", "q"], { home, cwd: sub, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  const [peerDir, ...listing] = fs.readFileSync(pwdFile, "utf8").trim().split("\n");
-  check("antigravity omp in Git runs in a scratch checkout of HEAD, in the same subfolder", r.code === 0 && peerDir !== fs.realpathSync(sub) && peerDir.endsWith("/sub") && listing.includes("code.txt"), `${r.stderr} ${peerDir} ${listing}`);
-  check("the caller's checkout stays clean", gitIn(repo, "status", "--porcelain").stdout === "", gitIn(repo, "status", "--porcelain").stdout);
-  check("the scratch worktree is gone after the round", !fs.existsSync(peerDir) && gitIn(repo, "worktree", "list").stdout.trim().split("\n").length === 1, gitIn(repo, "worktree", "list").stdout);
-  const again = await confer(["reply", "scratch", "q"], { home, cwd: sub, env: { FAKE_OMP_PWD: pwdFile } });
-  check("a reply runs in a scratch checkout too", again.code === 0 && gitIn(repo, "status", "--porcelain").stdout === "", again.stderr);
-
-  const failing = await confer(["open", "omp", "-t", "scratchfail", "q"], { home, cwd: repo, env: { FAKE_OMP_MODE: "failed", CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  check("a failed round still removes the scratch worktree", failing.code === 1 && gitIn(repo, "worktree", "list").stdout.trim().split("\n").length === 1 && gitIn(repo, "status", "--porcelain").stdout === "", gitIn(repo, "worktree", "list").stdout);
-
-  fs.writeFileSync(path.join(sub, "code.txt"), "edited");
-  const calls = path.join(home, "omp-dirty-calls");
-  const dirty = await confer(["open", "omp", "-t", "dirty", "q"], { home, cwd: repo, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  check("uncommitted changes refuse the round before omp runs, naming them", dirty.code === 1 && dirty.stderr.includes("sub/code.txt") && dirty.stderr.includes("agy") && !fs.existsSync(calls), dirty.stderr);
-  const sol = await confer(["open", "omp", "-t", "inplace", "q"], { home, cwd: repo, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model openai-codex/gpt-6.1-sol" } });
-  check("another omp model runs in place, uncommitted changes and all", sol.code === 0 && fs.readFileSync(pwdFile, "utf8").split("\n")[0] === fs.realpathSync(repo), sol.stderr);
-
-  const plain = fs.mkdtempSync(path.join(ROOT, "plain-"));
-  const out = await confer(["open", "omp", "-t", "plain", "q"], { home, cwd: plain, env: { FAKE_OMP_PWD: pwdFile, CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  check("outside Git it runs in place and removes the skills folder it left", out.code === 0 && fs.readFileSync(pwdFile, "utf8").split("\n")[0] === fs.realpathSync(plain) && !fs.existsSync(path.join(plain, "skills")), out.stderr);
-  fs.mkdirSync(path.join(plain, "skills", "system", "mine"), { recursive: true });
-  await confer(["open", "omp", "-t", "plain2", "q"], { home, cwd: plain, env: { CONFER_OMP_ARGS: "--model antigravity-acp/gemini-4-carbon" } });
-  check("outside Git a skills/system/ that was there before is kept", fs.existsSync(path.join(plain, "skills", "system", "mine")));
 }
 
 // 1c-agy. Gemini through agy runs in plan mode, so writes are denied, and resumes by conversation id.
@@ -445,10 +321,10 @@ function check(name, cond, detail = "") {
   check("Pi environment overrides saved preference", override.code === 0 && reg(home).env?.piModel === "route/model-b", override.stderr);
   const providerOverride = await confer(["ask", "-t", "env-provider", "q"], { home, env: { CONFER_PROVIDER: "codex" } });
   check("provider environment overrides saved preference", providerOverride.code === 0 && reg(home)["env-provider"]?.provider === "codex", providerOverride.stderr);
-  const explicit = await confer(["ask", "oracle", "-t", "explicit", "q"], { home, env: { CONFER_PROVIDER: "codex" } });
-  check("explicit provider overrides preferences", explicit.code === 0 && reg(home).explicit?.provider === "oracle", explicit.stderr);
-  const escaped = await confer(["ask", "-t", "escaped", "--", "oracle", "is a tool"], { home });
-  check("prompt separator preserves provider-like prompt text", escaped.code === 0 && reg(home).escaped?.provider === "pi" && tx(home, "escaped").includes("oracle is a tool"), escaped.stderr);
+  const explicit = await confer(["ask", "claude", "-t", "explicit", "q"], { home, env: { CONFER_PROVIDER: "codex" } });
+  check("explicit provider overrides preferences", explicit.code === 0 && reg(home).explicit?.provider === "claude", explicit.stderr);
+  const escaped = await confer(["ask", "-t", "escaped", "--", "claude", "is a tool"], { home });
+  check("prompt separator preserves provider-like prompt text", escaped.code === 0 && reg(home).escaped?.provider === "pi" && tx(home, "escaped").includes("claude is a tool"), escaped.stderr);
   const legacy = reg(home);
   delete legacy.glm.piModel;
   fs.writeFileSync(path.join(home, "threads.json"), JSON.stringify(legacy));
@@ -464,147 +340,49 @@ function check(name, cond, detail = "") {
   check("custom Pi identifiers still work", custom.code === 0 && reg(home).custom?.piModel === "custom/model-id" && reg(home).custom?.model === "custom/model-id", custom.stderr);
 }
 
-// 1d. Oracle version and output/session protocol gates fail closed.
+// 1d. Stale state naming a provider confer no longer has fails with a clear error; a stale config key is ignored.
 {
   const home = freshHome();
-  const calls = path.join(home, "oracle-calls");
-  const old = await confer(["open", "oracle", "-t", "old", "q"], {
-    home, env: { FAKE_ORACLE_VERSION: "0.21.3", FAKE_ORACLE_CALLS: calls },
-  });
-  const oldCalls = fs.readFileSync(calls, "utf8").trim().split("\n");
-  check("oracle <0.21.4 is rejected", old.code === 1 && old.stderr.includes("need >= 0.21.4"), old.stderr);
-  check("old oracle is rejected before prompt submission", oldCalls.length === 1 && oldCalls[0] === "--version", oldCalls.join(" | "));
-
-  const prereleaseHome = freshHome();
-  const prerelease = await confer(["open", "oracle", "-t", "prerelease", "q"], {
-    home: prereleaseHome, env: { FAKE_ORACLE_VERSION: "0.21.4-beta.1" },
-  });
-  check("oracle 0.21.4 prerelease is below stable minimum", prerelease.code === 1 && prerelease.stderr.includes("need >= 0.21.4"), prerelease.stderr);
-
-  for (const [mode, expected] of [
-    ["nosession", "no Session:"],
-    ["nooutput", "no --write-output"],
-    ["emptyoutput", "empty --write-output"],
-    ["conflict", "conflicting session ids"],
-  ]) {
-    const h = freshHome();
-    const r = await confer(["open", "oracle", "-t", mode, "q"], {
-      home: h, env: { FAKE_ORACLE_MODE: mode },
-    });
-    check(`oracle ${mode} is a protocol error`, r.code === 1 && r.stderr.includes(expected), r.stderr);
-  }
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "retired", retiredKey: "x" }));
+  const ask = await confer(["ask", "-t", "q1", "q"], { home });
+  check("a saved unknown default provider is a clear error", ask.code === 1 && ask.stderr.includes("unknown default provider 'retired'"), ask.stderr);
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "codex", retiredKey: "x" }));
+  const shown = await confer(["config"], { home });
+  check("an unknown config key is ignored", shown.code === 0 && JSON.parse(shown.stdout).provider === "codex" && !shown.stdout.includes("retiredKey"), shown.stdout + shown.stderr);
+  fs.writeFileSync(path.join(home, "threads.json"), JSON.stringify({ old: { provider: "retired", session: "s", rounds: 1 } }));
+  const reply = await confer(["reply", "old", "q"], { home });
+  check("reply on a thread with an unknown provider is a clear error", reply.code === 1 && reply.stderr.includes("unknown provider 'retired'") && !fs.existsSync(path.join(home, "threads", "old.md")), reply.stderr);
 }
 
-// 1d'. A saved oracle-profile is made Chrome's last-used profile before submission.
+// 1e. Fan-out defaults to Claude + Codex.
 {
-  const profileRoot = fs.mkdtempSync(path.join(ROOT, "oracle-profile-"));
-  const localState = path.join(profileRoot, "Local State");
-  const writeState = (lastUsed) => fs.writeFileSync(localState, JSON.stringify({
-    profile: { last_used: lastUsed, last_active_profiles: [lastUsed], info_cache: { Default: {}, "Profile 1": {} } },
-  }));
-  const lastUsed = () => JSON.parse(fs.readFileSync(localState, "utf8")).profile.last_used;
-  const env = { CONFER_ORACLE_PROFILE_ROOT: profileRoot };
-
-  const unset = freshHome();
-  writeState("Profile 1");
-  const r0 = await confer(["open", "oracle", "-t", "noprofile", "q"], { home: unset, env });
-  check("no oracle-profile leaves Local State alone", r0.code === 0 && lastUsed() === "Profile 1", r0.stderr);
-
   const home = freshHome();
-  const saved = await confer(["config", "oracle-profile", "Default"], { home });
-  check("oracle-profile is saved", saved.code === 0 && JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")).oracleProfile === "Default", saved.stderr);
-  const r1 = await confer(["open", "oracle", "-t", "pinned", "q"], { home, env });
-  check("oracle-profile becomes Chrome's last-used profile", r1.code === 0 && lastUsed() === "Default", r1.stderr);
-
-  writeState("Profile 1");
-  fs.symlinkSync(`host-${process.pid}`, path.join(profileRoot, "SingletonLock"));
-  const calls = path.join(home, "oracle-calls-running");
-  const r2 = await confer(["open", "oracle", "-t", "running", "q"], { home, env: { ...env, FAKE_ORACLE_CALLS: calls } });
-  const runningCalls = fs.readFileSync(calls, "utf8").trim().split("\n");
-  check("a running Oracle Chrome on another profile refuses before submission", r2.code === 1 && r2.stderr.includes("quit it") && runningCalls.length === 1 && lastUsed() === "Profile 1", r2.stderr);
-  fs.unlinkSync(path.join(profileRoot, "SingletonLock"));
-
-  const bad = freshHome();
-  await confer(["config", "oracle-profile", "Profile 9"], { home: bad });
-  const r3 = await confer(["open", "oracle", "-t", "unknown", "q"], { home: bad, env });
-  check("an unknown oracle-profile is an error", r3.code === 1 && r3.stderr.includes("is not a profile"), r3.stderr);
+  const r = await confer(["all", "q"], { home });
+  check("bare all runs claude+codex", r.code === 0 && r.stdout.includes("════ claude ════") && r.stdout.includes("════ codex ════"), r.stdout);
+  check("bare all excludes pi", !r.stdout.includes("════ pi ════"), r.stdout);
 }
 
-// 1e. Oracle keeps its own 65-minute budget and honors the test override.
+// 1f. A failed round keeps the provider's own error text in the transcript and on stderr.
 {
   const home = freshHome();
-  const t0 = Date.now();
-  const r = await confer(["open", "oracle", "-t", "oracle-hung", "q"], {
-    home, env: { FAKE_ORACLE_MODE: "hang", CONFER_ORACLE_TIMEOUT: "1" },
-  });
-  const elapsed = Date.now() - t0;
-  check("oracle timeout override fails fast", r.code === 1 && elapsed < 6000, `code=${r.code} elapsed=${elapsed}ms`);
-  check("oracle timeout reports its own budget", r.stderr.includes("timed out after 1s"), r.stderr);
+  const r = await confer(["open", "codex", "-t", "boom", "q"], { home, env: { FAKE_CODEX_MODE: "fail" } });
+  check("failure transcript keeps provider stderr", tx(home, "boom").includes("boom\n"), tx(home, "boom"));
+  check("failure message keeps provider stderr", r.code !== 0 && r.stderr.includes("boom"), r.stderr);
 }
 
-// 1f. Oracle is excluded from implicit fan-out and included only by explicit flag.
+// 1g. Doctor exercises a non-default provider live only when it is named.
 {
   const home = freshHome();
-  const calls = path.join(home, "oracle-calls");
-  const implicit = await confer(["all", "q"], {
-    home, env: { FAKE_ORACLE_CALLS: calls },
-  });
-  check("bare all keeps claude+codex behavior", implicit.code === 0 && !implicit.stdout.includes("════ oracle ════"), implicit.stdout);
-  check("bare all excludes pi", !implicit.stdout.includes("════ pi ════"), implicit.stdout);
-  check("bare all does not invoke oracle", !fs.existsSync(calls));
+  const calls = path.join(home, "agy-calls");
+  const implicit = await confer(["doctor", "--live"], { home, env: { FAKE_AGY_CALLS: calls } });
+  const implicitAgyCalls = fs.readFileSync(calls, "utf8").trim().split("\n");
+  check("doctor --live makes no agy live calls", implicit.code === 0 && implicitAgyCalls.length === 1 && implicitAgyCalls[0] === "--version", implicit.stdout);
+  check("doctor --live reports only default live providers", implicit.stdout.includes("── live: claude") && implicit.stdout.includes("── live: codex") && !implicit.stdout.includes("── live: agy"), implicit.stdout);
 
   const explicitHome = freshHome();
-  const explicitCalls = path.join(explicitHome, "oracle-calls");
-  const explicit = await confer(["all", "--with-oracle", "q"], {
-    home: explicitHome, env: { FAKE_ORACLE_CALLS: explicitCalls },
-  });
-  check("all --with-oracle includes GPT Pro", explicit.code === 0 && explicit.stdout.includes("════ oracle ════") && explicit.stdout.includes("oracle-fake-reply"), explicit.stderr);
-  check("all --with-oracle still excludes pi", !explicit.stdout.includes("════ pi ════"), explicit.stdout);
-  check("explicit fan-out registers oracle thread", Object.values(reg(explicitHome)).some((t) => t.provider === "oracle"));
-
-  const partialHome = freshHome();
-  const partial = await confer(["all", "--with-oracle", "q"], {
-    home: partialHome, env: { FAKE_ORACLE_MODE: "fail" },
-  });
-  check("explicit fan-out isolates oracle failure", partial.code === 0 && partial.stderr.includes("oracle failed") && partial.stdout.includes("codex-fake-reply"), partial.stderr);
-}
-
-// 1f2. A stale --copy-profile in CONFER_ORACLE_ARGS is dropped; other extra args pass through.
-{
-  const home = freshHome();
-  const calls = path.join(home, "oracle-calls");
-  const r = await confer(["open", "oracle", "-t", "stale", "q"], {
-    home, env: { FAKE_ORACLE_CALLS: calls, CONFER_ORACLE_ARGS: "--copy-profile /tmp/src --keep-me --copy-profile=/tmp/b" },
-  });
-  const sent = fs.readFileSync(calls, "utf8").split("\n").filter((l) => l.includes("--prompt")).join("\n");
-  check("stale --copy-profile is not passed to oracle", r.code === 0 && !sent.includes("copy-profile"), sent);
-  check("other CONFER_ORACLE_ARGS pass through", sent.includes("--keep-me"), sent);
-  check("dropping --copy-profile is reported", r.stderr.includes("ignoring --copy-profile"), r.stderr);
-}
-
-// 1f3. A failed round keeps the provider's own error text in the transcript and on stderr.
-{
-  const home = freshHome();
-  const r = await confer(["open", "oracle", "-t", "boom", "q"], { home, env: { FAKE_ORACLE_MODE: "fail" } });
-  check("failure transcript keeps provider stderr", tx(home, "boom").includes("oracle boom"), tx(home, "boom"));
-  check("failure message keeps provider stderr", r.code !== 0 && r.stderr.includes("oracle boom"), r.stderr);
-}
-
-// 1g. Doctor only exercises Oracle live when the provider is named explicitly.
-{
-  const home = freshHome();
-  const calls = path.join(home, "oracle-calls");
-  const implicit = await confer(["doctor", "--live"], {
-    home, env: { FAKE_ORACLE_CALLS: calls },
-  });
-  const implicitOracleCalls = fs.readFileSync(calls, "utf8").trim().split("\n");
-  check("doctor --live excludes oracle live calls", implicit.code === 0 && implicitOracleCalls.length === 1 && implicitOracleCalls[0] === "--version", implicit.stdout);
-  check("doctor --live reports only default live providers", implicit.stdout.includes("── live: claude") && implicit.stdout.includes("── live: codex") && !implicit.stdout.includes("── live: oracle"), implicit.stdout);
-
-  const explicitHome = freshHome();
-  const explicit = await confer(["doctor", "--live", "oracle"], { home: explicitHome });
-  check("doctor --live oracle exercises only oracle", explicit.code === 0 && explicit.stdout.includes("── live: oracle") && !explicit.stdout.includes("── live: claude") && !explicit.stdout.includes("── live: codex"), explicit.stderr);
-  check("doctor cleans explicit oracle thread", Object.keys(reg(explicitHome)).length === 0);
+  const explicit = await confer(["doctor", "--live", "agy"], { home: explicitHome });
+  check("doctor --live agy exercises only agy", explicit.code === 0 && explicit.stdout.includes("── live: agy") && !explicit.stdout.includes("── live: claude") && !explicit.stdout.includes("── live: codex"), explicit.stderr);
+  check("doctor cleans the explicit thread", Object.keys(reg(explicitHome)).length === 0);
 }
 
 // 2. all: one provider fails → other still answers, exit 0, stderr names loser
