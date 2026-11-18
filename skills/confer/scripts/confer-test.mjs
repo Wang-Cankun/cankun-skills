@@ -262,9 +262,9 @@ function check(name, cond, detail = "") {
   const r1 = await confer(["open", "agy", "-t", "argon", "q"], { home, env: { FAKE_AGY_CALLS: calls } });
   check("agy open exits 0", r1.code === 0 && r1.stdout.includes("agy-fake-reply"), r1.stderr);
   check("agy stores conversation id", reg(home).argon?.session === "agy-conv-1");
-  check("agy provenance in ← header", tx(home, "argon").includes("· gemini-4-carbon-high · 3.5k→78tok · 12s"), tx(home, "argon"));
+  check("agy provenance in ← header", tx(home, "argon").includes("· gemini-4-neon-high · 3.5k→78tok · 12s"), tx(home, "argon"));
   const openArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
-  check("agy opens read-only with the prompt last", openArgs.startsWith("--mode plan --model gemini-4-carbon-high --output-format json -p "), openArgs);
+  check("agy opens read-only with the prompt last", openArgs.startsWith("--mode plan --model gemini-4-neon-high --output-format json -p "), openArgs);
   const r2 = await confer(["reply", "argon", "again"], { home, env: { FAKE_AGY_CALLS: calls } });
   const replyArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1);
   check("agy reply resumes the conversation", r2.code === 0 && replyArgs.includes("--conversation agy-conv-1") && reg(home).argon?.rounds === 2, `${r2.stderr} ${replyArgs}`);

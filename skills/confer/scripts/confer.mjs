@@ -20,7 +20,7 @@ const TIMEOUT_MS = (parseInt(process.env.CONFER_TIMEOUT, 10) || DEFAULT_TIMEOUT_
 const PI_SESSION_DIR = path.join(CONFER_HOME, "pi-sessions");
 const PI_READ_TOOLS = "read,grep,find,ls";
 const CLAUDE_DENIED_TOOLS = "Edit,Write,NotebookEdit,Bash";
-const AGY_MODEL = "gemini-4-carbon-high";
+const AGY_MODEL = "gemini-4-neon-high";
 const OMP_SESSION_DIR = path.join(CONFER_HOME, "omp-sessions");
 // omp has glob where Pi has ls.
 const OMP_READ_TOOLS = "read,grep,glob";
