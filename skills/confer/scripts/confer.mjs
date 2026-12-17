@@ -25,7 +25,7 @@ const OMP_SESSION_DIR = path.join(CONFER_HOME, "omp-sessions");
 // omp has glob where Pi has ls.
 const OMP_READ_TOOLS = "read,grep,glob";
 const OMP_MODEL = "openai-codex/gpt-6.1-sol";
-const OMP_THINKING = "xhigh";
+const OMP_THINKING = "high";
 // --no-extensions also drops installed plugins, so a provider a plugin adds is
 // "not found" unless the plugin whose name carries the provider is loaded with -e.
 const OMP_PLUGINS = process.env.CONFER_OMP_PLUGINS || path.join(os.homedir(), ".omp", "plugins", "installed_plugins.json");

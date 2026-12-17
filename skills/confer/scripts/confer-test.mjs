@@ -227,9 +227,9 @@ function check(name, cond, detail = "") {
   const r1 = await confer(["open", "omp", "-t", "argon", "q"], { home, env: { FAKE_OMP_CALLS: calls } });
   check("omp open exits 0 with the last assistant text", r1.code === 0 && r1.stdout.includes("omp-fake-reply") && !r1.stdout.includes("reading"), r1.stderr);
   check("omp stores the session id omp reports", reg(home).argon?.session === "omp-session-1");
-  check("omp provenance in ← header", tx(home, "argon").includes("· openai-codex/gpt-6.1-sol/xhigh · 3.5k→78tok"), tx(home, "argon"));
+  check("omp provenance in ← header", tx(home, "argon").includes("· openai-codex/gpt-6.1-sol/high · 3.5k→78tok"), tx(home, "argon"));
   const openArgs = fs.readFileSync(calls, "utf8").trim().split("\n").at(-1).replaceAll("\\,", ",");
-  check("omp opens with read tools on GPT-6.1 Sol, xhigh", openArgs.includes("--tools read,grep,glob") && openArgs.includes("--no-context-files") && openArgs.includes("--model openai-codex/gpt-6.1-sol --thinking xhigh") && !openArgs.includes("--resume"), openArgs);
+  check("omp opens with read tools on GPT-6.1 Sol, high", openArgs.includes("--tools read,grep,glob") && openArgs.includes("--no-context-files") && openArgs.includes("--model openai-codex/gpt-6.1-sol --thinking high") && !openArgs.includes("--resume"), openArgs);
   const plugins = path.join(home, "plugins.json");
   fs.writeFileSync(plugins, JSON.stringify({ plugins: { "omp-acme-provider@s": [{ installPath: "/old" }, { installPath: "/acme" }], "other@x": [{ installPath: "/other" }] } }));
   await confer(["open", "omp", "-t", "acme", "q"], { home, env: { FAKE_OMP_CALLS: calls, CONFER_OMP_PLUGINS: plugins, CONFER_OMP_ARGS: "--model acme/model-x" } });
